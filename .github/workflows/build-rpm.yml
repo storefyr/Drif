@@ -1,0 +1,122 @@
+# ============================================================================
+#  build-rpm.yml — automatisk aarch64-RPM-bygning af Drif (GPU-driver til
+#  Jolla Phone 2026) som del af depotets livscyklus: hver push/PR til main
+#  bygger og validerer pakken + kører qemu-selftest; push til main publicerer
+#  også RPM'en på GitHub-releasen "latest".
+#
+#  Kører på en almindelig ubuntu-runner. Drif har ingen eksterne
+#  link-afhængigheder (libwayland dlopen'es ved køretid), så CI skal kun bruge
+#  cross-gcc + arm64 libc/libstdc++ til qemu-selftesten.
+# ============================================================================
+name: Build aarch64 RPM
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write   # tillad publicering på release
+
+jobs:
+  build-rpm:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Hent depotet
+        uses: actions/checkout@v4
+
+      - name: Installer amd64 byggeværktøjer (cross-gcc, rpm, cmake, qemu m.fl.)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
+            rpm rpm2cpio cpio pkgconf cmake make git file binutils \
+            qemu-user-static
+
+      - name: Hent arm64 køretidsbiblioteker som .deb'er til /opt/arm64-sysroot
+        run: |
+          sudo dpkg --add-architecture arm64
+          CODENAME="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+          echo "deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports $CODENAME main universe" \
+            | sudo tee /etc/apt/sources.list.d/arm64-ports.list
+          sudo apt-get update \
+            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/arm64-ports.list \
+            -o Dir::Etc::sourceparts=- \
+            -o APT::Get::List-Cleanup=0
+          mkdir -p /tmp/arm64-debs && cd /tmp/arm64-debs
+          # Kun libc6/libstdc++6/libgcc-s1:arm64 — køretidsafhængigheder for
+          # qemu-aarch64-selftest af drif-gpu-check.
+          apt-get download libc6:arm64 libstdc++6:arm64 libgcc-s1:arm64
+          sudo mkdir -p /opt/arm64-sysroot
+          for d in /tmp/arm64-debs/*.deb; do sudo dpkg -x "$d" /opt/arm64-sysroot; done
+          # qemu-aarch64 slår broderen op under -L sysroot'et — symlinks skal
+          # have RELATIVE targets, og målet skal findes inde i sysroot'et.
+          sudo mkdir -p /opt/arm64-sysroot/lib /opt/arm64-sysroot/lib64
+          sudo ln -sf ../usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1 \
+            /opt/arm64-sysroot/lib/ld-linux-aarch64.so.1
+          sudo ln -sf ../usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1 \
+            /opt/arm64-sysroot/lib64/ld-linux-aarch64.so.1
+          test -e /opt/arm64-sysroot/lib/ld-linux-aarch64.so.1
+          test -e /opt/arm64-sysroot/usr/lib/aarch64-linux-gnu/libstdc++.so.6
+
+      - name: Byg aarch64-RPM (version fra rpm/drif.spec)
+        run: |
+          VERSION="$(sed -n 's/^Version:[[:space:]]*//p' rpm/drif.spec | head -n 1)"
+          echo "Bygger version $VERSION"
+          RPM_BUILD_CMAKE_ARGS="-DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/aarch64-cross.toolchain.cmake" \
+            ./tools/build_rpm.sh "$VERSION"
+
+      - name: Valider RPM (arkitektur + ELF-maskine + biblioteker + binær)
+        run: |
+          RPM_FILE="$(ls -t build/*.aarch64.rpm | head -n 1)"
+          echo "Validerer $RPM_FILE"
+          rpm -qp --info "$RPM_FILE" | grep -q "Architecture: aarch64"
+          rpm -qpl "$RPM_FILE" | grep -q "/usr/bin/drif-gpu-check"
+          rpm -qpl "$RPM_FILE" | grep -q "lib64/libdrifgpu.so.1"
+          rpm -qpl "$RPM_FILE" | grep -q "lib64/libEGL.so.1"
+          rpm -qpl "$RPM_FILE" | grep -q "lib64/libGLESv2.so.2"
+          rm -rf /tmp/rpmx && mkdir -p /tmp/rpmx && cd /tmp/rpmx
+          rpm2cpio "$GITHUB_WORKSPACE/$RPM_FILE" | cpio -idm --quiet
+          readelf -h /tmp/rpmx/usr/bin/drif-gpu-check | grep -q "Machine:.*AArch64"
+          for f in /tmp/rpmx/usr/lib64/libdrifgpu.so.0.* /tmp/rpmx/usr/lib64/libEGL.so.0.* /tmp/rpmx/usr/lib64/libGLESv2.so.0.*; do
+            readelf -h "$f" | grep -q "Machine:.*AArch64"
+          done
+          # libEGL/libGLESv2 skal linke kernen, og kernen må kun eksportere drif_*
+          readelf -d /tmp/rpmx/usr/lib64/libEGL.so.0.* | grep -q "libdrifgpu.so.1"
+          readelf -d /tmp/rpmx/usr/lib64/libGLESv2.so.0.* | grep -q "libdrifgpu.so.1"
+          ! nm -D /tmp/rpmx/usr/lib64/libdrifgpu.so.0.* | grep -qwE "gl[A-Z].*"
+          nm -D /tmp/rpmx/usr/lib64/libEGL.so.0.* | grep -qw "eglGetDisplay"
+          nm -D /tmp/rpmx/usr/lib64/libEGL.so.0.* | grep -qw "glClear"
+          nm -D /tmp/rpmx/usr/lib64/libGLESv2.so.0.* | grep -qw "glDrawArrays"
+          echo "Validering OK: ægte aarch64-RPM med libEGL/libGLESv2/libdrifgpu + drif-gpu-check"
+
+      - name: qemu-selftest af aarch64 drif-gpu-check (ingen hardware/Wayland)
+        run: |
+          # Selftesten kører 46 syntetiske scenarier via surfaceless EGL —
+          # ingen Wayland eller GPU nødvendig.
+          LD_LIBRARY_PATH=/tmp/rpmx/usr/lib64 \
+            qemu-aarch64-static -L /opt/arm64-sysroot \
+            /tmp/rpmx/usr/bin/drif-gpu-check --selftest 2>&1 | tee /tmp/qemu-selftest.log
+          grep -q "\[drif-selftest\] OK scenarier=46/46" /tmp/qemu-selftest.log
+
+      - name: Upload byggeartefakt (alle PRs/pushes)
+        uses: actions/upload-artifact@v4
+        with:
+          name: drif-aarch64-rpm
+          path: build/*.aarch64.rpm
+          retention-days: 30
+
+      - name: Publicer RPM på release "latest" (kun ved push til main)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Bemærk: filer gives positionelt (ikke --files, som ikke findes på
+          # ældre gh-versioner på runnerne).
+          gh release create latest \
+              --title "drif — seneste build" \
+              --notes "Automatisk bygget fra commit ${GITHUB_SHA} — aarch64-RPM (GPU-driver) til Jolla Phone 2026" \
+              build/*.aarch64.rpm \
+              --repo "$GITHUB_REPOSITORY" \
+            || gh release upload latest build/*.aarch64.rpm --clobber --repo "$GITHUB_REPOSITORY"
