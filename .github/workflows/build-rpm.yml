@@ -79,16 +79,17 @@ jobs:
           rm -rf /tmp/rpmx && mkdir -p /tmp/rpmx && cd /tmp/rpmx
           rpm2cpio "$GITHUB_WORKSPACE/$RPM_FILE" | cpio -idm --quiet
           readelf -h /tmp/rpmx/usr/bin/drif-gpu-check | grep -q "Machine:.*AArch64"
-          readelf -h /tmp/rpmx/usr/lib64/libdrifgpu.so.1.0.0 | grep -q "Machine:.*AArch64"
-          readelf -h /tmp/rpmx/usr/lib64/libEGL.so.1.0.0 | grep -q "Machine:.*AArch64"
-          readelf -h /tmp/rpmx/usr/lib64/libGLESv2.so.2.0.0 | grep -q "Machine:.*AArch64"
+          for lib in libdrifgpu.so.0.* libEGL.so.0.* libGLESv2.so.0.*; do
+            f="/tmp/rpmx/usr/lib64/$lib"
+            readelf -h "$f" | grep -q "Machine:.*AArch64"
+          done
           # libEGL/libGLESv2 skal linke kernen, og kernen må kun eksportere drif_*
-          readelf -d /tmp/rpmx/usr/lib64/libEGL.so.1.0.0 | grep -q "libdrifgpu.so.1"
-          readelf -d /tmp/rpmx/usr/lib64/libGLESv2.so.2.0.0 | grep -q "libdrifgpu.so.1"
-          ! nm -D /tmp/rpmx/usr/lib64/libdrifgpu.so.1.0.0 | grep -qwE "gl[A-Z].*"
-          nm -D /tmp/rpmx/usr/lib64/libEGL.so.1.0.0 | grep -qw "eglGetDisplay"
-          nm -D /tmp/rpmx/usr/lib64/libEGL.so.1.0.0 | grep -qw "glClear"
-          nm -D /tmp/rpmx/usr/lib64/libGLESv2.so.2.0.0 | grep -qw "glDrawArrays"
+          readelf -d /tmp/rpmx/usr/lib64/libEGL.so.0.* | grep -q "libdrifgpu.so.1"
+          readelf -d /tmp/rpmx/usr/lib64/libGLESv2.so.0.* | grep -q "libdrifgpu.so.1"
+          ! nm -D /tmp/rpmx/usr/lib64/libdrifgpu.so.0.* | grep -qwE "gl[A-Z].*"
+          nm -D /tmp/rpmx/usr/lib64/libEGL.so.0.* | grep -qw "eglGetDisplay"
+          nm -D /tmp/rpmx/usr/lib64/libEGL.so.0.* | grep -qw "glClear"
+          nm -D /tmp/rpmx/usr/lib64/libGLESv2.so.0.* | grep -qw "glDrawArrays"
           echo "Validering OK: ægte aarch64-RPM med libEGL/libGLESv2/libdrifgpu + drif-gpu-check"
 
       - name: qemu-selftest af aarch64 drif-gpu-check (ingen hardware/Wayland)

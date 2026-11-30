@@ -24,7 +24,7 @@ target_link_libraries(drif-gpu-check PRIVATE EGL GLESv2 ${CMAKE_DL_LIBS})
 # Kør fra build-træet uden install: peg rpath på samme mappe som bibliotekerne
 set_target_properties(drif-gpu-check PROPERTIES
   BUILD_RPATH "$ORIGIN;$<TARGET_FILE_DIR:EGL>"
-  INSTALL_RPATH "${CMAKE_INSTALL_LIBDIR}")
+  INSTALL_RPATH "${CMAKE_INSTALL_FULL_LIBDIR}")
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(drif-gpu-check PRIVATE -Wall -Wextra)

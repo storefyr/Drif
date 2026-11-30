@@ -58,12 +58,9 @@ DESTDIR=%{buildroot} cmake --install build --prefix /usr
 
 %files
 %license LICENSE
-%{_libdir}/libdrifgpu.so.1
-%{_libdir}/libdrifgpu.so.1.0.0
-%{_libdir}/libEGL.so.1
-%{_libdir}/libEGL.so.1.0.0
-%{_libdir}/libGLESv2.so.2
-%{_libdir}/libGLESv2.so.2.0.0
+%{_libdir}/libdrifgpu.so.1*
+%{_libdir}/libEGL.so.1*
+%{_libdir}/libGLESv2.so.2*
 %{_bindir}/drif-gpu-check
 
 %files devel
@@ -73,3 +70,4 @@ DESTDIR=%{buildroot} cmake --install build --prefix /usr
 %{_includedir}/KHR/
 %{_libdir}/libEGL.so
 %{_libdir}/libGLESv2.so
+%{_libdir}/libdrifgpu.so
