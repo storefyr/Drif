@@ -95,7 +95,8 @@ jobs:
         run: |
           # Selftesten kører 46 syntetiske scenarier via surfaceless EGL —
           # ingen Wayland eller GPU nødvendig.
-          qemu-aarch64-static -L /opt/arm64-sysroot \
+          LD_LIBRARY_PATH=/tmp/rpmx/usr/lib64 \
+            qemu-aarch64-static -L /opt/arm64-sysroot \
             /tmp/rpmx/usr/bin/drif-gpu-check --selftest 2>&1 | tee /tmp/qemu-selftest.log
           grep -q "\[drif-selftest\] OK scenarier=46/46" /tmp/qemu-selftest.log
 
