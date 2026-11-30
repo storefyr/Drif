@@ -79,8 +79,7 @@ jobs:
           rm -rf /tmp/rpmx && mkdir -p /tmp/rpmx && cd /tmp/rpmx
           rpm2cpio "$GITHUB_WORKSPACE/$RPM_FILE" | cpio -idm --quiet
           readelf -h /tmp/rpmx/usr/bin/drif-gpu-check | grep -q "Machine:.*AArch64"
-          for lib in libdrifgpu.so.0.* libEGL.so.0.* libGLESv2.so.0.*; do
-            f="/tmp/rpmx/usr/lib64/$lib"
+          for f in /tmp/rpmx/usr/lib64/libdrifgpu.so.0.* /tmp/rpmx/usr/lib64/libEGL.so.0.* /tmp/rpmx/usr/lib64/libGLESv2.so.0.*; do
             readelf -h "$f" | grep -q "Machine:.*AArch64"
           done
           # libEGL/libGLESv2 skal linke kernen, og kernen må kun eksportere drif_*
